@@ -32,12 +32,13 @@ def is_read_only(sql: str) -> bool:
     stripped = sql.strip().upper()
     return stripped.startswith("SELECT") or stripped.startswith("WITH")
 
-def run_query(sql: str) -> dict:
-    if not is_read_only(sql):
-        return {"success": False, "error": "Only SELECT queries are allowed. This query was rejected before execution."}
 
+def _execute(sql: str, wait_seconds: int = MAX_WAIT_SECONDS) -> dict:
+    """Run a statement against Athena and wait for it to finish.
+    No read-only check. Internal helper, used by run_query (after its own
+    read-only gate) and by run_statement (for trusted DDL like MSCK REPAIR).
+    Returns {success, query_id} or {success: False, error}."""
     client = get_athena_client()
-
     try:
         response = client.start_query_execution(
             QueryString=sql,
@@ -50,23 +51,40 @@ def run_query(sql: str) -> dict:
     query_id = response["QueryExecutionId"]
 
     waited = 0
-    while waited < MAX_WAIT_SECONDS:
+    while waited < wait_seconds:
         status = client.get_query_execution(QueryExecutionId=query_id)
         state = status["QueryExecution"]["Status"]["State"]
-
         if state == "SUCCEEDED":
-            break
+            return {"success": True, "query_id": query_id, "client": client}
         elif state in ("FAILED", "CANCELLED"):
-            reason = status["QueryExecution"]["Status"].get(
-                "StateChangeReason", "Unknown error"
-            )
+            reason = status["QueryExecution"]["Status"].get("StateChangeReason", "Unknown error")
             return {"success": False, "error": reason}
-
         time.sleep(1)
         waited += 1
-    else:
-        return {"success": False, "error": "Query timed out after 60 seconds"}
+    return {"success": False, "error": f"Query timed out after {wait_seconds} seconds"}
 
+
+def run_statement(sql: str, wait_seconds: int = 120) -> dict:
+    """Run a trusted non-SELECT statement (e.g. MSCK REPAIR TABLE) with NO
+    read-only check. Only for pipeline/backfill code you control, never for
+    the agent. MSCK on a large table can take a while, so the default wait is
+    longer than a normal query. Returns {success} or {success: False, error}."""
+    res = _execute(sql, wait_seconds=wait_seconds)
+    if not res.get("success"):
+        return res
+    return {"success": True}
+
+
+def run_query(sql: str) -> dict:
+    if not is_read_only(sql):
+        return {"success": False, "error": "Only SELECT queries are allowed. This query was rejected before execution."}
+
+    res = _execute(sql)
+    if not res.get("success"):
+        return res
+
+    client = res["client"]
+    query_id = res["query_id"]
     try:
         result = client.get_query_results(QueryExecutionId=query_id)
     except Exception as e:
