@@ -10,32 +10,49 @@ from scripts.storage import list_files, read_bytes
 from scripts.utils import find_text, to_bool
 
 
-def parse():
+def _existing_accessions(filing_date=None):
+    """Accessions already in silver. Scoped to one day's partition when
+    filing_date (YYYY-MM-DD) is given, else all of silver."""
+    if filing_date is not None:
+        path = f"{SILVER_PATH}/filing_date={filing_date}"
+    else:
+        path = SILVER_PATH
+    try:
+        return set(
+            pd.read_parquet(path, columns=["accession"])["accession"].unique()
+        )
+    except (FileNotFoundError, OSError, ValueError):
+        return set()
+
+
+def parse(filing_date=None):
+    """Parse bronze filings into silver.
+    filing_date: YYYY-MM-DD. When given, parse ONLY that day's bronze partition
+    and check idempotency only against that day's silver (fast, for the daily
+    Lambda). When None, scan all of bronze (for backfill)."""
     print("Parsing Data ...")
 
-    existing_silver_files = [
-        k for k in list_files(SILVER_PREFIX) if k.endswith(".parquet")
-    ]
-    if existing_silver_files:
-        existing_accessions = set(
-            pd.read_parquet(SILVER_PATH, columns=["accession"])["accession"].unique()
-        )
-        print(f"{len(existing_accessions)} accessions already in silver")
+    existing_accessions = _existing_accessions(filing_date)
+    print(f"{len(existing_accessions)} accessions already in silver"
+          + (f" for {filing_date}" if filing_date else ""))
+
+    if filing_date is not None:
+        bronze_folder = filing_date.replace("-", "")
+        bronze_prefix = f"{BRONZE_PREFIX}/filing_date={bronze_folder}/"
     else:
-        existing_accessions = set()
-        print("no existing silver data found, parsing all bronze files")
+        bronze_prefix = BRONZE_PREFIX
 
     all_transactions = []
     skipped = []
     already_processed = 0
 
-    for i in list_files(BRONZE_PREFIX):
+    for i in list_files(bronze_prefix):
         if not i.endswith(".txt"):
             continue
         s = i.split("/")
-        filing_date = datetime.strptime(s[-2].split("=")[1], "%Y%m%d").strftime(
-            "%Y-%m-%d"
-        )
+        file_filing_date = datetime.strptime(
+            s[-2].split("=")[1], "%Y%m%d"
+        ).strftime("%Y-%m-%d")
         accession = s[-1].removesuffix(".txt")
 
         if accession in existing_accessions:
@@ -56,7 +73,7 @@ def parse():
 
         row = {
             "accession": accession,
-            "filing_date": filing_date,
+            "filing_date": file_filing_date,
             "period_of_report": find_text(root, "periodOfReport"),
             "document_type": find_text(root, "documentType"),
             "issuer_cik": find_text(root, "issuer/issuerCik"),
