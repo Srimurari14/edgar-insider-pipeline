@@ -7,7 +7,22 @@ from scripts.config import ARCHIVES_BASE, BRONZE_PREFIX, SLEEP
 from scripts.storage import exists, write_bytes
 from scripts.utils import get
 
-FAILED_LOG = "failed_fetches.txt"
+if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+    FAILED_LOG = "/tmp/failed_fetches.txt"
+else:
+    FAILED_LOG = "failed_fetches.txt"
+
+
+def _log_failure(filing_date, url, reason):
+    """Append a failed fetch to the punch-list. Never raises: a logging
+    failure must not crash ingestion."""
+    try:
+        with open(FAILED_LOG, "a") as f:
+            f.write(f"{filing_date}\t{url}\t{reason}\n")
+        print(f"LOGGED FAILURE: {url} ({reason})")
+    except OSError:
+        print(f"FAILURE (unlogged): {url} ({reason})")
+
 
 def ingest(rows):
     print("Starting ingest...")
@@ -27,14 +42,10 @@ def ingest(rows):
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 continue
-            with open(FAILED_LOG, "a") as f:
-                f.write(f"{filing_date}\t{url}\tHTTP {e.code}\n")
-            print(f"LOGGED FAILURE: {url} (HTTP {e.code})")
+            _log_failure(filing_date, url, f"HTTP {e.code}")
             continue
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-            with open(FAILED_LOG, "a") as f:
-                f.write(f"{filing_date}\t{url}\t{e}\n")
-            print(f"LOGGED FAILURE: {url} ({e})")
+            _log_failure(filing_date, url, str(e))
             continue
 
         time.sleep(SLEEP)
