@@ -8,7 +8,7 @@ load_dotenv()
 HEADERS = {"User-Agent": "Sri dachepallisrimurari@gmail.com"}
 
 DAILY_INDEX_URL = (
-    "https://www.sec.gov/Archives/edgar/daily-index/{year}/QTR{qtr}/master.{date}.idx"
+    "https://www.sec.gov/Archives/edgar/daily-index/{year}/QTR{qtr}/index.{date}.json"
 )
 ARCHIVES_BASE = "https://www.sec.gov/Archives/"
 

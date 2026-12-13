@@ -1,9 +1,10 @@
-# fetch.py
+import json
 import math
 import os
 import time
 
 import pandas as pd
+
 from scripts.config import COLS, DAILY_INDEX_URL, SLEEP, USE_S3
 from scripts.utils import get
 
@@ -16,15 +17,20 @@ def discover(dte):
 
     time.sleep(SLEEP)
     url = DAILY_INDEX_URL.format(year=year, qtr=qtr, date=dt_str)
-    m = get(url).decode("utf-8", errors="replace").splitlines()
+    raw = get(url).decode("utf-8", errors="replace")
+    entries = json.loads(raw)
 
     form4_rows = []
-    for line in m:
-        if "|" not in line:
+    for e in entries:
+        if e.get("formType") != "4":
             continue
-        row = [c.strip() for c in line.split("|")]
-        if row[2] == "4":
-            form4_rows.append(row)
+        form4_rows.append([
+            e.get("cik", ""),
+            e.get("companyName", ""),
+            e.get("formType", ""),
+            e.get("dateFiled", ""),
+            e.get("fileName", ""),
+        ])
 
     print(f"{dt_str}: {len(form4_rows)} Form 4 filings")
     df = pd.DataFrame(form4_rows, columns=COLS)
@@ -34,4 +40,5 @@ def discover(dte):
         out = f"data/discovery/{dt_str}.csv"
         df.to_csv(out, header=True, index=False)
         print(f"data saved to {out}")
+
     return df
